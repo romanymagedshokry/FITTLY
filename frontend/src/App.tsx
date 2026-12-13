@@ -1,129 +1,176 @@
-import { useEffect, useRef, useState } from 'react'
-import { Camera, CameraOff, Check, ChevronDown, Globe2, ImagePlus, RotateCcw, Shirt, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision'
+import { Camera, CameraOff, Check, Globe2, ImagePlus, LoaderCircle, Shirt, Sparkles, Upload, WandSparkles } from 'lucide-react'
 
-type Lang = 'en' | 'ar'
-type Garment = { id: string; name: string; category: string; color: string; kind: 'top' | 'outer'; }
-
-const garments: Garment[] = [
-  { id: 'tee-white', name: 'Essential white tee', category: 'Tops', color: '#f1eee7', kind: 'top' },
-  { id: 'tee-black', name: 'Classic black tee', category: 'Tops', color: '#25252b', kind: 'top' },
-  { id: 'hoodie-blue', name: 'Everyday blue hoodie', category: 'Outerwear', color: '#667fbd', kind: 'outer' },
-  { id: 'shirt-sage', name: 'Relaxed sage shirt', category: 'Tops', color: '#a8b8a2', kind: 'top' },
+type Lang = 'ar' | 'en'
+type Garment = { id: string; name: string; color: string; image?: string }
+const samples: Garment[] = [
+  { id: 'white', name: 'Essential white tee', color: '#eeeae2' },
+  { id: 'black', name: 'Classic black tee', color: '#27272d' },
+  { id: 'blue', name: 'Everyday blue hoodie', color: '#6681bd' },
+  { id: 'sage', name: 'Relaxed sage shirt', color: '#a6b7a0' },
 ]
-
-const copy = {
-  en: {
-    navTry: 'Virtual try-on', navHow: 'How it works', signIn: 'Sign in', eyebrow: 'THE FUTURE OF GETTING DRESSED', title: 'Find your fit.\nBefore it arrives.', subtitle: 'Try styles your way with your camera. Choose a piece, step into the frame, and explore a new look.', start: 'Start trying on', how: 'How it works', editor: 'YOUR FITTING ROOM', editorSub: 'Choose a piece and enter the frame.', wardrobe: 'Wardrobe', all: 'All pieces', upload: 'Upload your own', camera: 'Camera preview', cameraHelp: 'Your camera stays on this device in this prototype.', startCamera: 'Enable camera', stopCamera: 'Stop camera', cameraOff: 'Camera is off', cameraDenied: 'Camera access was blocked. Allow it in your browser settings and try again.', selected: 'Selected piece', live: 'Live overlay preview', ai: 'AI realistic mode', coming: 'Coming in a later phase', note: 'Prototype preview — garment placement is illustrative, not body-tracked or a size/fit guarantee.', privacy: 'Privacy first', privacyText: 'Camera starts only when you choose to enable it. No video is uploaded by this prototype.', choose: 'Choose a garment', reset: 'Reset', footer: 'Your style, your space.'
-  },
-  ar: {
-    navTry: 'تجربة الملابس', navHow: 'كيف تعمل', signIn: 'تسجيل الدخول', eyebrow: 'مستقبل تجربة الملابس', title: 'اختار إطلالتك.\nقبل ما توصلك.', subtitle: 'جرّب الستايلات باستخدام الكاميرا. اختار قطعة، وقف أمام الكاميرا، واكتشف إطلالة جديدة.', start: 'ابدأ التجربة', how: 'كيف تعمل', editor: 'غرفة القياس الخاصة بك', editorSub: 'اختار قطعة وادخل إطار الكاميرا.', wardrobe: 'الملابس', all: 'كل القطع', upload: 'ارفع قطعة من جهازك', camera: 'معاينة الكاميرا', cameraHelp: 'في النسخة التجريبية دي، الكاميرا بتفضل على جهازك.', startCamera: 'تشغيل الكاميرا', stopCamera: 'إيقاف الكاميرا', cameraOff: 'الكاميرا متوقفة', cameraDenied: 'تم رفض الوصول للكاميرا. اسمح باستخدامها من إعدادات المتصفح وحاول مرة تانية.', selected: 'القطعة المختارة', live: 'معاينة الملابس المباشرة', ai: 'الوضع الواقعي بالذكاء الاصطناعي', coming: 'قريبًا في مرحلة لاحقة', note: 'معاينة تجريبية — وضع الملابس توضيحي، ولا يتتبع الجسم أو يضمن المقاس والملاءمة.', privacy: 'خصوصيتك أولًا', privacyText: 'الكاميرا لا تعمل إلا باختيارك. هذه النسخة لا ترفع الفيديو إلى أي خادم.', choose: 'اختار قطعة ملابس', reset: 'إعادة ضبط', footer: 'ستايلك، بطريقتك.'
-  }
+const labels = {
+  en: { nav: 'Virtual try-on', how: 'How it works', heroTag: 'YOUR PERSONAL FITTING ROOM', hero: 'Try it on.\nMake it yours.', intro: 'Explore a new look from your camera or create a realistic AI try-on image.', start: 'Open fitting room', studio: 'THE FITTING ROOM', choose: 'Choose your garment', wardrobe: 'Wardrobe', upload: 'Upload a garment', camera: 'Live camera try-on', enable: 'Enable camera', stop: 'Stop camera', waiting: 'Stand in front of the camera', tracking: 'Body tracking active', loading: 'Loading body tracking…', liveHelp: 'Your camera is processed locally in this browser.', ai: 'AI photo try-on', aiHelp: 'Upload a full-body photo and a garment image to generate a realistic result.', person: 'Your photo', garment: 'Garment image', generate: 'Generate AI try-on', generating: 'Generating…', result: 'Your result', privacy: 'Your camera is never uploaded in Live mode.', howTitle: 'A better way to find your look', step1: 'Choose a garment', step1d: 'Select a sample or upload a clothing photo.', step2: 'Step into frame', step2d: 'Allow camera access and let body tracking position the preview.', step3: 'Create your look', step3d: 'Use AI photo try-on when an AI provider is configured.', footer: 'Made for every style.', errorCamera: 'Could not access the camera. Check browser permissions and use HTTPS or localhost.', errorPose: 'Body tracking could not start. Check your connection and reload.', missing: 'Please upload both a person photo and a garment image.', apiMissing: 'AI try-on is not configured on the server yet. Add an AI provider URL and key to backend environment variables.', chooseSample: 'Sample collection', language: 'العربية' },
+  ar: { nav: 'تجربة الملابس', how: 'طريقة الاستخدام', heroTag: 'غرفة القياس الشخصية', hero: 'جرّب إطلالتك.\nوخليها ستايلك.', intro: 'اختار قطعة وشوف معاينة مباشرة بالكاميرا، أو أنشئ صورة تجربة واقعية بالذكاء الاصطناعي.', start: 'ابدأ التجربة', studio: 'غرفة القياس', choose: 'اختار قطعة الملابس', wardrobe: 'مجموعة الملابس', upload: 'ارفع صورة قطعة', camera: 'التجربة بالكاميرا', enable: 'تشغيل الكاميرا', stop: 'إيقاف الكاميرا', waiting: 'قف أمام الكاميرا', tracking: 'تتبع الجسم يعمل الآن', loading: 'جاري تحميل تتبع الجسم…', liveHelp: 'معالجة الكاميرا تتم محليًا على جهازك.', ai: 'التجربة الواقعية بالذكاء الاصطناعي', aiHelp: 'ارفع صورة كاملة للشخص وصورة قطعة الملابس لإنشاء نتيجة واقعية.', person: 'صورتك الشخصية', garment: 'صورة الملابس', generate: 'إنشاء صورة التجربة', generating: 'جاري الإنشاء…', result: 'النتيجة', privacy: 'فيديو الكاميرا لا يتم رفعه في وضع Live.', howTitle: 'اختار إطلالتك بثلاث خطوات', step1: 'اختار قطعة', step1d: 'اختار من المجموعة أو ارفع صورة ملابس.', step2: 'قف أمام الكاميرا', step2d: 'اسمح بتشغيل الكاميرا وسيحدد تتبع الجسم مكان المعاينة.', step3: 'أنشئ إطلالتك', step3d: 'استخدم تجربة AI الواقعية بعد إعداد مزود الذكاء الاصطناعي.', footer: 'ستايل يناسب الجميع.', errorCamera: 'تعذر تشغيل الكاميرا. راجع صلاحيات المتصفح واستخدم HTTPS أو localhost.', errorPose: 'تعذر تشغيل تتبع الجسم. تحقق من الاتصال وأعد تحميل الصفحة.', missing: 'ارفع صورة الشخص وصورة الملابس أولًا.', apiMissing: 'ميزة AI غير مربوطة بعد. أضف رابط مزود الذكاء الاصطناعي ومفتاحه في إعدادات الخادم.', chooseSample: 'مجموعة تجريبية', language: 'English' }
 }
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>('en')
-  const [selected, setSelected] = useState<Garment>(garments[0])
-  const [uploadedName, setUploadedName] = useState('')
+  const [lang, setLang] = useState<Lang>('ar')
+  const [garment, setGarment] = useState<Garment>(samples[0])
   const [cameraOn, setCameraOn] = useState(false)
-  const [cameraError, setCameraError] = useState('')
+  const [tracking, setTracking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [personFile, setPersonFile] = useState<File | null>(null)
+  const [garmentFile, setGarmentFile] = useState<File | null>(null)
+  const [resultUrl, setResultUrl] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
-  const t = copy[lang]
-  const isArabic = lang === 'ar'
+  const landmarkerRef = useRef<PoseLandmarker | null>(null)
+  const rafRef = useRef<number>(0)
+  const lastVideoTime = useRef(-1)
+  const t = labels[lang]
+  const rtl = lang === 'ar'
+
+  const draw = useCallback(() => {
+    const video = videoRef.current
+    const canvas = canvasRef.current
+    const pose = landmarkerRef.current
+    if (!video || !canvas || !pose || video.readyState < 2) { rafRef.current = requestAnimationFrame(draw); return }
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const w = video.videoWidth, h = video.videoHeight
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
+    ctx.clearRect(0, 0, w, h)
+    if (video.currentTime !== lastVideoTime.current) {
+      lastVideoTime.current = video.currentTime
+      const result = pose.detectForVideo(video, performance.now())
+      const p = result.landmarks?.[0]
+      if (p) {
+        const leftShoulder = p[11], rightShoulder = p[12], leftHip = p[23], rightHip = p[24]
+        if (leftShoulder && rightShoulder && leftHip && rightHip && Math.min(leftShoulder.visibility ?? 1, rightShoulder.visibility ?? 1, leftHip.visibility ?? 1, rightHip.visibility ?? 1) > 0.35) {
+          const sx = (leftShoulder.x + rightShoulder.x) / 2 * w
+          const sy = (leftShoulder.y + rightShoulder.y) / 2 * h
+          const hx = (leftHip.x + rightHip.x) / 2 * w
+          const hy = (leftHip.y + rightHip.y) / 2 * h
+          const shoulderWidth = Math.hypot((leftShoulder.x - rightShoulder.x) * w, (leftShoulder.y - rightShoulder.y) * h)
+          const angle = Math.atan2((rightShoulder.y - leftShoulder.y) * h, (rightShoulder.x - leftShoulder.x) * w)
+          const torsoHeight = Math.hypot(hx - sx, hy - sy)
+          const garmentWidth = Math.max(shoulderWidth * 1.85, 110)
+          const garmentHeight = Math.max(torsoHeight * 1.55, 130)
+          ctx.save()
+          ctx.translate(sx, sy - garmentHeight * 0.06)
+          ctx.rotate(angle)
+          if (garment.image) {
+            const image = new Image()
+            image.src = garment.image
+            if (image.complete && image.naturalWidth) ctx.drawImage(image, -garmentWidth / 2, 0, garmentWidth, garmentHeight)
+            else drawShirt(ctx, garmentWidth, garmentHeight, garment.color)
+          } else drawShirt(ctx, garmentWidth, garmentHeight, garment.color)
+          ctx.restore()
+          setTracking(true)
+        } else setTracking(false)
+      } else setTracking(false)
+    }
+    rafRef.current = requestAnimationFrame(draw)
+  }, [garment])
 
   useEffect(() => {
-    if (videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current
-      void videoRef.current.play().catch(() => undefined)
+    if (!cameraOn) return
+    const video = videoRef.current
+    if (video && streamRef.current) {
+      video.srcObject = streamRef.current
+      void video.play().catch(() => setError(t.errorCamera))
     }
-  }, [cameraOn])
+  }, [cameraOn, t.errorCamera])
 
-  useEffect(() => () => stopCamera(), [])
+  useEffect(() => {
+    if (cameraOn) rafRef.current = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(rafRef.current)
+  }, [cameraOn, draw])
 
-  function stopCamera() {
+  useEffect(() => () => {
     streamRef.current?.getTracks().forEach(track => track.stop())
-    streamRef.current = null
-    setCameraOn(false)
-  }
+    landmarkerRef.current?.close()
+    cancelAnimationFrame(rafRef.current)
+  }, [])
 
   async function startCamera() {
-    setCameraError('')
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera requires HTTPS or localhost in a supported browser.')
-      return
-    }
+    setError('')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
       streamRef.current = stream
+      if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play() }
       setCameraOn(true)
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        await videoRef.current.play()
-      }
-    } catch {
-      setCameraError(t.cameraDenied)
+      const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm')
+      landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate: 'GPU' },
+        runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5
+      })
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error && e.name === 'NotAllowedError' ? t.errorCamera : t.errorPose)
+      stopCamera()
     }
   }
 
-  function uploadGarment(file?: File) {
+  function stopCamera() {
+    cancelAnimationFrame(rafRef.current)
+    streamRef.current?.getTracks().forEach(track => track.stop())
+    streamRef.current = null
+    landmarkerRef.current?.close()
+    landmarkerRef.current = null
+    setCameraOn(false)
+    setTracking(false)
+    const ctx = canvasRef.current?.getContext('2d')
+    if (ctx && canvasRef.current) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
+  }
+
+  function onGarmentUpload(file?: File) {
     if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setCameraError(isArabic ? 'من فضلك اختار ملف صورة.' : 'Please choose an image file.')
-      return
-    }
+    if (!file.type.startsWith('image/')) { setError(rtl ? 'اختار ملف صورة صحيح.' : 'Choose a valid image file.'); return }
     const url = URL.createObjectURL(file)
-    setUploadedName(file.name)
-    setSelected({ id: 'uploaded', name: file.name, category: 'Uploaded', color: '#a78bfa', kind: 'top' })
-    const img = document.getElementById('uploaded-garment') as HTMLImageElement | null
-    if (img) img.src = url
+    setGarment({ id: 'custom', name: file.name, color: '#a6b7a0', image: url })
+    setGarmentFile(file)
+    setError('')
   }
 
-  return (
-    <main dir={isArabic ? 'rtl' : 'ltr'}>
-      <header className="topbar">
-        <a className="brand" href="#top" aria-label="FITTLY AI home"><span className="brand-mark"><Shirt size={19}/></span> FITTLY<span className="brand-ai">AI</span></a>
-        <nav><a href="#studio">{t.navTry}</a><a href="#how">{t.navHow}</a></nav>
-        <div className="top-actions"><button className="language" onClick={() => setLang(isArabic ? 'en' : 'ar')}><Globe2 size={16}/>{isArabic ? 'English' : 'العربية'}</button><button className="sign-in">{t.signIn}</button></div>
-      </header>
+  async function generateTryOn() {
+    if (!personFile || !garmentFile) { setError(t.missing); return }
+    setBusy(true); setError(''); setResultUrl('')
+    const form = new FormData()
+    form.append('person_image', personFile)
+    form.append('garment_image', garmentFile)
+    try {
+      const response = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:8000') + '/api/v1/try-on', { method: 'POST', body: form })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'AI try-on request failed')
+      const url = data.image_url || (data.image_base64 ? 'data:image/png;base64,' + data.image_base64 : '')
+      if (!url) throw new Error('The AI provider returned no image.')
+      setResultUrl(url)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.apiMissing)
+    } finally { setBusy(false) }
+  }
 
-      <section className="hero" id="top">
-        <div className="hero-copy">
-          <div className="eyebrow"><span/> {t.eyebrow}</div>
-          <h1>{t.title.split('\n').map((line, i) => <span key={line}>{line}{i === 0 && <br/>}</span>)}</h1>
-          <p>{t.subtitle}</p>
-          <div className="hero-actions"><a className="primary-btn" href="#studio">{t.start} <span>↗</span></a><a className="text-btn" href="#how">{t.how} <span>↓</span></a></div>
-          <div className="hero-proof"><div className="avatar-stack"><i>R</i><i>M</i><i>A</i></div><span>{isArabic ? 'تجربة شخصية، من غير تعقيد' : 'A personal experience, made simple'}</span></div>
-        </div>
-        <div className="hero-art" aria-label="Fashion fitting room preview">
-          <div className="art-glow"/><div className="art-card art-card-back"><span>NEW SEASON</span><b>01 / 04</b></div>
-          <div className="model-shape"><div className="model-head"/><div className="model-neck"/><div className="model-body"><div className="model-shirt"/><div className="model-arm left"/><div className="model-arm right"/></div><div className="model-legs"><i/><i/></div></div>
-          <div className="floating-tag"><Sparkles size={15}/><span>YOUR LOOK, REIMAGINED</span></div><div className="art-caption"><b>THE FIT EDIT</b><span>Discover your next look</span></div>
-        </div>
-      </section>
+  return <main dir={rtl ? 'rtl' : 'ltr'}>
+    <header className="topbar"><a className="brand" href="#top"><span className="brand-mark"><Shirt size={19}/></span> FITTLY<span className="brand-ai">AI</span></a><nav><a href="#studio">{t.nav}</a><a href="#how">{t.how}</a></nav><button className="language" onClick={() => setLang(rtl ? 'en' : 'ar')}><Globe2 size={16}/>{t.language}</button></header>
+    <section className="hero" id="top"><div className="hero-copy"><div className="eyebrow"><span/>{t.heroTag}</div><h1>{t.hero.split('\n').map((x,i)=><span key={x}>{x}{i===0&&<br/>}</span>)}</h1><p>{t.intro}</p><a className="primary-btn" href="#studio">{t.start} <span>↗</span></a></div><div className="hero-art"><div className="art-glow"/><div className="art-card"><span>FITTLY / STUDIO</span><b>01 — 02</b></div><div className="model-shape"><div className="model-head"/><div className="model-neck"/><div className="model-body"><div className="model-shirt"/></div><div className="model-legs"><i/><i/></div></div><div className="floating-tag"><Sparkles size={15}/> YOUR LOOK, REIMAGINED</div><div className="art-caption"><b>THE FIT EDIT</b><span>Discover your next look</span></div></div></section>
+    <section className="studio-section" id="studio"><div className="section-heading"><div><div className="eyebrow"><span/>{t.studio}</div><h2>{t.choose}</h2></div></div><div className="studio-grid">
+      <aside className="wardrobe panel"><h3>{t.wardrobe}</h3><p className="subtle">{t.chooseSample}</p><div className="garment-list">{samples.map(g=><button key={g.id} className={'garment '+(garment.id===g.id?'active':'')} onClick={()=>{setGarment(g);setGarmentFile(null)}}><span className="garment-swatch" style={{background:g.color}}><Shirt size={26}/></span><span className="garment-info"><b>{g.name}</b><small>{g.id.toUpperCase()}</small></span>{garment.id===g.id&&<Check size={17}/>}</button>)}</div><label className="upload-btn"><Upload size={17}/>{t.upload}<input type="file" accept="image/*" onChange={e=>onGarmentUpload(e.target.files?.[0])}/></label></aside>
+      <section className="camera-panel panel"><div className="camera-heading"><div><h3>{t.camera}</h3><span>{t.liveHelp}</span></div><span className={'status '+(cameraOn?'on':'')}>{cameraOn?'LIVE':'OFFLINE'}</span></div><div className="camera-stage">{cameraOn?<><video ref={videoRef} autoPlay muted playsInline className="camera-video"/><canvas ref={canvasRef} className="pose-canvas"/></>:<div className="camera-placeholder"><div className="camera-icon"><Camera size={30}/></div><b>{t.waiting}</b><span>{t.liveHelp}</span></div>}<div className="stage-label">{tracking?t.tracking:cameraOn?t.loading:'FITTLY LIVE'}</div></div><div className="camera-controls"><button className="primary-btn" onClick={cameraOn?stopCamera:startCamera}>{cameraOn?<CameraOff size={17}/>:<Camera size={17}/>} {cameraOn?t.stop:t.enable}</button><span className="privacy-note">● {t.privacy}</span></div></section>
+    </div><p className="prototype-note">Live overlay uses MediaPipe Pose landmarks. It is an approximate visual preview, not a fit or size measurement.</p></section>
+    <section className="ai-section"><div className="ai-intro"><div className="eyebrow"><span/><Sparkles size={14}/> AI POWERED</div><h2>{t.ai}</h2><p>{t.aiHelp}</p></div><div className="ai-workspace panel"><label className="ai-upload"><ImagePlus size={23}/><b>{t.person}</b><input type="file" accept="image/*" onChange={e=>setPersonFile(e.target.files?.[0]||null)}/><small>{personFile?.name||'JPG, PNG, WEBP'}</small></label><label className="ai-upload"><Shirt size={23}/><b>{t.garment}</b><input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0];if(f){setGarmentFile(f);setGarment({id:'ai-upload',name:f.name,color:'#a6b7a0',image:URL.createObjectURL(f)})}}}/><small>{garmentFile?.name||'JPG, PNG, WEBP'}</small></label><button className="primary-btn generate-btn" disabled={busy} onClick={generateTryOn}>{busy?<LoaderCircle className="spin"/>:<WandSparkles size={17}/>} {busy?t.generating:t.generate}</button>{resultUrl&&<div className="ai-result"><h3>{t.result}</h3><img src={resultUrl} alt="AI virtual try-on result"/></div>}</div>{error&&<p className="error-message">{error}</p>}</section>
+    <section className="how-section" id="how"><div className="eyebrow"><span/> FITTLY EXPERIENCE</div><h2>{t.howTitle}</h2><div className="steps"><article><span>01</span><h3>{t.step1}</h3><p>{t.step1d}</p></article><article><span>02</span><h3>{t.step2}</h3><p>{t.step2d}</p></article><article><span>03</span><h3>{t.step3}</h3><p>{t.step3d}</p></article></div></section><footer><a className="brand" href="#top"><span className="brand-mark"><Shirt size={17}/></span> FITTLY<span className="brand-ai">AI</span></a><span>{t.footer} © 2026 FITTLY AI</span></footer>
+  </main>
+}
 
-      <section className="studio-section" id="studio">
-        <div className="section-heading"><div><div className="eyebrow"><span/> {t.editor}</div><h2>{t.choose}</h2><p>{t.editorSub}</p></div><button className="reset-btn" onClick={() => { setSelected(garments[0]); setUploadedName(''); }}>{<RotateCcw size={15}/>} {t.reset}</button></div>
-        <div className="studio-grid">
-          <aside className="wardrobe panel"><div className="panel-heading"><div><h3>{t.wardrobe}</h3><span>{t.all}</span></div><ChevronDown size={17}/></div>
-            <div className="garment-list">{garments.map(g => <button key={g.id} className={`garment ${selected.id === g.id ? 'active' : ''}`} onClick={() => { setSelected(g); setUploadedName(''); }}><span className="garment-swatch" style={{background: g.color}}><Shirt size={28}/></span><span className="garment-info"><b>{g.name}</b><small>{g.category}</small></span>{selected.id === g.id && <Check size={17} className="check"/>}</button>)}</div>
-            <label className="upload-btn"><ImagePlus size={18}/>{t.upload}<input type="file" accept="image/*" onChange={e => uploadGarment(e.target.files?.[0])}/></label>
-            {uploadedName && <p className="uploaded-name">{uploadedName}</p>}
-          </aside>
-          <section className="camera-panel panel"><div className="camera-heading"><div><h3>{t.camera}</h3><span>{t.cameraHelp}</span></div><span className={`status ${cameraOn ? 'on' : ''}`}><i/>{cameraOn ? 'LIVE' : 'OFFLINE'}</span></div>
-            <div className="camera-stage">{cameraOn ? <video ref={videoRef} autoPlay muted playsInline className="camera-video"/> : <div className="camera-placeholder"><div className="camera-icon"><Camera size={30}/></div><b>{t.cameraOff}</b><span>{isArabic ? 'شغّل الكاميرا لمعاينة التجربة' : 'Enable your camera to preview the experience'}</span></div>}
-              <div className={`tryon-overlay ${cameraOn ? 'visible' : ''}`} style={{'--garment-color': selected.color} as React.CSSProperties}><img id="uploaded-garment" alt=""/><div className="overlay-shirt"><span/></div></div>
-              <div className="stage-label"><span/> {t.live}</div>
-            </div>
-            {cameraError && <p className="error-message">{cameraError}</p>}
-            <div className="camera-controls"><button className="primary-btn" onClick={cameraOn ? stopCamera : startCamera}>{cameraOn ? <CameraOff size={17}/> : <Camera size={17}/>} {cameraOn ? t.stopCamera : t.startCamera}</button><div className="privacy-note"><span className="privacy-dot"/><span>{t.privacy}</span></div></div>
-          </section>
-          <aside className="mode-panel panel"><div className="mode-preview"><div className="mode-icon"><Sparkles size={22}/></div><span className="mode-label">AI MODE</span><h3>{t.ai}</h3><p>{t.coming}</p><div className="mode-skeleton"><div/><div/><div/></div><span className="coming-pill">IN DEVELOPMENT</span></div><div className="selected-piece"><span>{t.selected}</span><div className="selected-swatch" style={{background:selected.color}}><Shirt size={25}/></div><b>{selected.name}</b><small>{selected.category}</small></div></aside>
-        </div>
-        <p className="prototype-note">ⓘ {t.note}</p>
-      </section>
-
-      <section className="how-section" id="how"><div className="eyebrow"><span/> THE EXPERIENCE</div><h2>{isArabic ? 'ثلاث خطوات لإطلالتك الجديدة' : 'A new look in three steps.'}</h2><div className="steps"><article><span>01</span><h3>{isArabic ? 'اختار القطعة' : 'Choose a piece'}</h3><p>{isArabic ? 'اختار من المجموعة أو ارفع صورة من جهازك.' : 'Browse the collection or upload your own garment image.'}</p></article><article><span>02</span><h3>{isArabic ? 'افتح الكاميرا' : 'Step into frame'}</h3><p>{isArabic ? 'اسمح باستخدام الكاميرا واظهر أمامها.' : 'Allow camera access and step in front of your camera.'}</p></article><article><span>03</span><h3>{isArabic ? 'اكتشف إطلالتك' : 'Explore your look'}</h3><p>{isArabic ? 'شاهد المعاينة الحية، وتجربة AI الواقعية قادمة.' : 'See a live preview, with realistic AI try-on coming next.'}</p></article></div></section>
-      <footer><a className="brand" href="#top"><span className="brand-mark"><Shirt size={17}/></span> FITTLY<span className="brand-ai">AI</span></a><span>{t.footer} © 2026 FITTLY AI</span></footer>
-    </main>
-  )
+function drawShirt(ctx: CanvasRenderingContext2D, width: number, height: number, color: string) {
+  ctx.fillStyle = color
+  ctx.strokeStyle = 'rgba(20,20,20,.22)'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(-width*.25,0);ctx.lineTo(-width*.43,height*.13);ctx.lineTo(-width*.32,height*.35);ctx.lineTo(-width*.22,height*.29);ctx.lineTo(-width*.2,height);ctx.lineTo(width*.2,height);ctx.lineTo(width*.22,height*.29);ctx.lineTo(width*.32,height*.35);ctx.lineTo(width*.43,height*.13);ctx.lineTo(width*.25,0);ctx.lineTo(width*.1,height*.05);ctx.quadraticCurveTo(0,height*.16,-width*.1,height*.05);ctx.closePath();ctx.fill();ctx.stroke()
 }
