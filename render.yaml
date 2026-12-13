@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: fittly-ai-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: HF_SPACE_ID
+        value: fashn-ai/fashn-vton-1.5
+      - key: HF_VTON_CATEGORY
+        value: tops
+      - key: HF_VTON_GARMENT_PHOTO_TYPE
+        value: flat-lay
+      - key: CORS_ORIGINS
+        sync: false
