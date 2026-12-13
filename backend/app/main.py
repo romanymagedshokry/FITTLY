@@ -1,14 +1,19 @@
 import base64
 import os
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from gradio_client import Client, handle_file
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_MB", "12")) * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
+DEFAULT_HF_SPACE = "fashn-ai/fashn-vton-1.5"
 
 app = FastAPI(
     title="FITTLY AI API",
@@ -37,6 +42,41 @@ async def read_image(upload: UploadFile, field: str) -> bytes:
     return content
 
 
+def run_fashn_try_on(person_bytes: bytes, garment_bytes: bytes, person_name: str, garment_name: str) -> bytes:
+    space_id = os.getenv("HF_SPACE_ID", DEFAULT_HF_SPACE)
+    token = os.getenv("HF_TOKEN") or None
+    with tempfile.TemporaryDirectory() as temp_dir:
+        person_path = Path(temp_dir) / (Path(person_name).name or "person.jpg")
+        garment_path = Path(temp_dir) / (Path(garment_name).name or "garment.jpg")
+        person_path.write_bytes(person_bytes)
+        garment_path.write_bytes(garment_bytes)
+
+        client = Client(space_id, token=token, verbose=False)
+        result = client.predict(
+            handle_file(str(person_path)),
+            handle_file(str(garment_path)),
+            os.getenv("HF_VTON_CATEGORY", "tops"),
+            os.getenv("HF_VTON_GARMENT_PHOTO_TYPE", "flat-lay"),
+            int(os.getenv("HF_VTON_STEPS", "30")),
+            float(os.getenv("HF_VTON_GUIDANCE", "1.5")),
+            int(os.getenv("HF_VTON_SEED", "42")),
+            os.getenv("HF_VTON_SEGMENTATION_FREE", "true").lower() == "true",
+            api_name="/try_on",
+        )
+
+        # Gradio image outputs are normally returned as a local filepath.
+        output_path = None
+        if isinstance(result, str):
+            output_path = result
+        elif isinstance(result, dict):
+            output_path = result.get("path")
+            if not output_path and isinstance(result.get("image"), dict):
+                output_path = result["image"].get("path")
+        if not output_path or not Path(output_path).is_file():
+            raise RuntimeError("FASHN Space returned an unexpected image result.")
+        return Path(output_path).read_bytes()
+
+
 @app.get("/", tags=["System"])
 async def root() -> dict[str, str]:
     return {"service": "FITTLY AI API", "docs": "/docs", "status": "ok"}
@@ -49,7 +89,11 @@ async def health_check() -> dict[str, str]:
 
 @app.get("/api/v1/config", tags=["System"])
 async def public_config() -> dict[str, Any]:
-    return {"ai_try_on_configured": bool(os.getenv("AI_TRYON_API_URL")), "max_image_mb": MAX_IMAGE_BYTES // (1024 * 1024)}
+    return {
+        "ai_try_on_configured": True,
+        "ai_provider": "FASHN VTON 1.5 via Hugging Face Spaces",
+        "max_image_mb": MAX_IMAGE_BYTES // (1024 * 1024),
+    }
 
 
 @app.post("/api/v1/try-on", tags=["AI Try-on"])
@@ -57,44 +101,20 @@ async def ai_try_on(
     person_image: UploadFile = File(...),
     garment_image: UploadFile = File(...),
 ) -> dict[str, str]:
-    provider_url = os.getenv("AI_TRYON_API_URL")
-    provider_key = os.getenv("AI_TRYON_API_KEY")
-    if not provider_url:
-        raise HTTPException(
-            status_code=503,
-            detail="AI try-on provider is not configured. Set AI_TRYON_API_URL and AI_TRYON_API_KEY on the backend.",
-        )
-
     person = await read_image(person_image, "person_image")
     garment = await read_image(garment_image, "garment_image")
-    headers = {"Authorization": f"Bearer {provider_key}"} if provider_key else {}
-    files = {
-        "person_image": (person_image.filename or "person.jpg", person, person_image.content_type),
-        "garment_image": (garment_image.filename or "garment.jpg", garment, garment_image.content_type),
-    }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=20.0)) as client:
-            response = await client.post(provider_url, headers=headers, files=files)
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "")
-            if content_type.startswith("image/"):
-                return {"image_base64": base64.b64encode(response.content).decode("ascii")}
-            payload = response.json()
-    except httpx.TimeoutException as exc:
-        raise HTTPException(status_code=504, detail="The AI provider timed out. Please try again.") from exc
-    except httpx.HTTPStatusError as exc:
-        detail = exc.response.text[:500] if exc.response is not None else "AI provider error"
-        raise HTTPException(status_code=502, detail=f"AI provider returned an error: {detail}") from exc
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail="Could not communicate with the AI provider.") from exc
-
-    if isinstance(payload, dict):
-        image_url = payload.get("image_url") or payload.get("output_url") or payload.get("url")
-        image_base64 = payload.get("image_base64")
-        if image_url:
-            return {"image_url": str(image_url)}
-        if image_base64:
-            return {"image_base64": str(image_base64)}
-    raise HTTPException(status_code=502, detail="Provider response must contain image_url, output_url, url, or image_base64.")
-
-
+        output = await run_in_threadpool(
+            run_fashn_try_on,
+            person,
+            garment,
+            person_image.filename or "person.jpg",
+            garment_image.filename or "garment.jpg",
+        )
+        return {"image_base64": base64.b64encode(output).decode("ascii")}
+    except Exception as exc:
+        # Keep internal credentials and provider diagnostics out of client responses.
+        raise HTTPException(
+            status_code=502,
+            detail="FASHN try-on failed. The free Hugging Face Space may be starting or its GPU queue may be full. Please retry.",
+        ) from exc
