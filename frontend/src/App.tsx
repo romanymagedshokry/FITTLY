@@ -29,10 +29,25 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const landmarkerRef = useRef<PoseLandmarker | null>(null)
+  const garmentImageRef = useRef<HTMLImageElement | null>(null)
   const rafRef = useRef<number>(0)
   const lastVideoTime = useRef(-1)
   const t = labels[lang]
   const rtl = lang === 'ar'
+
+  useEffect(() => {
+    if (!garment.image) {
+      garmentImageRef.current = null
+      return
+    }
+    const image = new Image()
+    image.decoding = 'async'
+    image.src = garment.image
+    garmentImageRef.current = image
+    return () => {
+      if (garmentImageRef.current === image) garmentImageRef.current = null
+    }
+  }, [garment.image])
 
   const draw = useCallback(() => {
     const video = videoRef.current
@@ -63,12 +78,12 @@ export default function App() {
           ctx.save()
           ctx.translate(sx, sy - garmentHeight * 0.06)
           ctx.rotate(angle)
-          if (garment.image) {
-            const image = new Image()
-            image.src = garment.image
-            if (image.complete && image.naturalWidth) ctx.drawImage(image, -garmentWidth / 2, 0, garmentWidth, garmentHeight)
-            else drawShirt(ctx, garmentWidth, garmentHeight, garment.color)
-          } else drawShirt(ctx, garmentWidth, garmentHeight, garment.color)
+          const image = garmentImageRef.current
+          if (image?.complete && image.naturalWidth) {
+            ctx.drawImage(image, -garmentWidth / 2, 0, garmentWidth, garmentHeight)
+          } else {
+            drawShirt(ctx, garmentWidth, garmentHeight, garment.color)
+          }
           ctx.restore()
           setTracking(true)
         } else setTracking(false)
