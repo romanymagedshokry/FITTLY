@@ -32,6 +32,7 @@ export default function App() {
   const garmentImageRef = useRef<HTMLImageElement | null>(null)
   const rafRef = useRef<number>(0)
   const lastVideoTime = useRef(-1)
+  const lastDetectionAt = useRef(0)
   const t = labels[lang]
   const rtl = lang === 'ar'
 
@@ -59,9 +60,11 @@ export default function App() {
     const w = video.videoWidth, h = video.videoHeight
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     ctx.clearRect(0, 0, w, h)
-    if (video.currentTime !== lastVideoTime.current) {
+    const now = performance.now()
+    if (video.currentTime !== lastVideoTime.current && now - lastDetectionAt.current >= 66) {
       lastVideoTime.current = video.currentTime
-      const result = pose.detectForVideo(video, performance.now())
+      lastDetectionAt.current = now
+      const result = pose.detectForVideo(video, now)
       const p = result.landmarks?.[0]
       if (p) {
         const leftShoulder = p[11], rightShoulder = p[12], leftHip = p[23], rightHip = p[24]
@@ -85,9 +88,9 @@ export default function App() {
             drawShirt(ctx, garmentWidth, garmentHeight, garment.color)
           }
           ctx.restore()
-          setTracking(true)
-        } else setTracking(false)
-      } else setTracking(false)
+          setTracking(current => current ? current : true)
+        } else setTracking(current => current ? false : current)
+      } else setTracking(current => current ? false : current)
     }
     rafRef.current = requestAnimationFrame(draw)
   }, [garment])
@@ -154,19 +157,34 @@ export default function App() {
 
   async function generateTryOn() {
     if (!personFile || !garmentFile) { setError(t.missing); return }
+    const apiBase = (import.meta.env.VITE_API_URL || '').trim().replace(/\\/$/, '')
+    if (!apiBase) {
+      setError(rtl ? 'خدمة الذكاء الاصطناعي غير متصلة. حاول لاحقًا أو تواصل مع الدعم.' : 'The AI service is not connected. Please try again later or contact support.')
+      return
+    }
     setBusy(true); setError(''); setResultUrl('')
     const form = new FormData()
     form.append('person_image', personFile)
     form.append('garment_image', garmentFile)
     try {
-      const response = await fetch((import.meta.env.VITE_API_URL || 'http://localhost:8000') + '/api/v1/try-on', { method: 'POST', body: form })
+      const controller = new AbortController()
+      const timeout = window.setTimeout(() => controller.abort(), 180000)
+      let response: Response
+      try {
+        response = await fetch(apiBase + '/api/v1/try-on', { method: 'POST', body: form, signal: controller.signal })
+      } finally {
+        window.clearTimeout(timeout)
+      }
       const data = await response.json()
       if (!response.ok) throw new Error(data.detail || 'AI try-on request failed')
       const url = data.image_url || (data.image_base64 ? 'data:image/png;base64,' + data.image_base64 : '')
       if (!url) throw new Error('The AI provider returned no image.')
       setResultUrl(url)
     } catch (e) {
-      setError(e instanceof Error ? e.message : t.apiMissing)
+      const message = e instanceof Error && e.name === 'AbortError'
+        ? (rtl ? 'استغرقت العملية وقتًا طويلًا. جرّب صورة أصغر أو أعد المحاولة.' : 'The request took too long. Try smaller images or retry.')
+        : (e instanceof Error ? e.message : t.apiMissing)
+      setError(message)
     } finally { setBusy(false) }
   }
 
